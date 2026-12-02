@@ -97,6 +97,10 @@ function readBody(req) {
 const app = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") return json(res, 200, { ok: true });
   const url = new URL(req.url, "http://localhost");
+  if (req.method === "GET" && url.pathname === "/manager") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    return res.end(fs.readFileSync(path.join(__dirname, "manager.html")));
+  }
   if (req.method === "GET" && url.pathname === "/health")
     return json(res, 200, { ok: true, service: "DREAM CITY SERVER", version: "0.1.0" });
   if (req.method === "GET" && url.pathname === "/rooms")
