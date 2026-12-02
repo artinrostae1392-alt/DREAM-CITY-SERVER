@@ -22,7 +22,7 @@ function loadRoom(id) {
   try { room = JSON.parse(fs.readFileSync(roomFile(id), "utf8")); }
   catch {
     room = { id, createdAt: Date.now(), updatedAt: Date.now(), hostToken: null,
-      settings: { npcsEnabled: false }, players: {}, profiles: {}, world: {} };
+      settings: { npcsEnabled: false }, players: {}, profiles: {}, world: {}, listed: true };
   }
   rooms.set(id, room);
   return room;
@@ -42,10 +42,42 @@ function broadcast(roomId, data, except) {
     if (session.roomId === roomId && ws !== except) send(ws, data);
   }
 }
+function makePasswordHash(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return { salt, hash };
+}
+function verifyPassword(password, saved) {
+  if (!saved || typeof password !== "string") return false;
+  const candidate = crypto.scryptSync(password, saved.salt, 64);
+  const expected = Buffer.from(saved.hash, "hex");
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
 function publicRoom(room) {
-  return { id: room.id, settings: room.settings,
-    players: Object.values(room.players).map(p => ({ id: p.id, name: p.name, position: p.position || null })),
-    updatedAt: room.updatedAt };
+  room.settings ||= { npcsEnabled: false };
+  return {
+    id: room.id,
+    name: room.name || "DREAM CITY Server",
+    passwordProtected: !!room.passwordHash,
+    playerCount: Object.keys(room.players || {}).length,
+    settings: room.settings,
+    players: Object.values(room.players || {}).map(p => ({ id: p.id, name: p.name, position: p.position || null })),
+    updatedAt: room.updatedAt
+  };
+}
+function listPublicRooms() {
+  const entries = [];
+  for (const file of fs.readdirSync(ROOMS_DIR)) {
+    if (!/^[A-Z0-9]{4,8}\.json$/i.test(file)) continue;
+    const id = path.basename(file, ".json").toUpperCase();
+    try {
+      const room = loadRoom(id);
+      if (room.listed === false) continue;
+      entries.push(publicRoom(room));
+    } catch (error) {
+      console.error("Could not read room", id, error.message);
+    }
+  }
+  return entries.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 function json(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8",
@@ -67,12 +99,20 @@ const app = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   if (req.method === "GET" && url.pathname === "/health")
     return json(res, 200, { ok: true, service: "DREAM CITY SERVER", version: "0.1.0" });
+  if (req.method === "GET" && url.pathname === "/rooms")
+    return json(res, 200, { ok: true, servers: listPublicRooms() });
   if (req.method === "POST" && url.pathname === "/rooms") {
     try {
       const body = await readBody(req);
       const id = crypto.randomBytes(3).toString("hex").toUpperCase();
       const hostToken = crypto.randomBytes(24).toString("hex");
-      const room = { id, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
+      const serverName = String(body.name || "DREAM CITY Server").trim().slice(0, 32) || "DREAM CITY Server";
+      const passwordEnabled = body.passwordEnabled === true;
+      const password = typeof body.password === "string" ? body.password : "";
+      if (passwordEnabled && (password.length < 4 || password.length > 64))
+        return json(res, 400, { ok: false, error: "Password must be 4 to 64 characters" });
+      const room = { id, name: serverName, listed: true, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
+        passwordHash: passwordEnabled ? makePasswordHash(password) : null,
         settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, profiles: {}, world: {} };
       rooms.set(id, room); persist(room);
       return json(res, 201, { ok: true, roomId: id, hostToken, room: publicRoom(room) });
@@ -92,6 +132,21 @@ const app = http.createServer(async (req, res) => {
       const body = await readBody(req);
       if (body.hostToken !== room.hostToken) return json(res, 403, { ok: false, error: "Host permission required" });
       if (typeof body.npcsEnabled === "boolean") room.settings.npcsEnabled = body.npcsEnabled;
+      if (typeof body.name === "string") {
+        const name = body.name.trim().slice(0, 32);
+        if (!name) return json(res, 400, { ok: false, error: "Server name cannot be empty" });
+        room.name = name;
+      }
+      if (typeof body.passwordEnabled === "boolean") {
+        if (body.passwordEnabled) {
+          const password = typeof body.password === "string" ? body.password : "";
+          if (password.length < 4 || password.length > 64)
+            return json(res, 400, { ok: false, error: "Password must be 4 to 64 characters" });
+          room.passwordHash = makePasswordHash(password);
+        } else {
+          room.passwordHash = null;
+        }
+      }
       if (body.world && typeof body.world === "object") room.world = body.world;
       persist(room);
       broadcast(id, { type: "room_settings", settings: room.settings, world: room.world });
@@ -113,6 +168,8 @@ wss.on("connection", (ws) => {
       const id = safeRoomId(msg.roomId);
       if (!id || !fs.existsSync(roomFile(id))) return send(ws, { type: "error", error: "Room not found" });
       const room = loadRoom(id);
+      if (room.passwordHash && !verifyPassword(String(msg.password || ""), room.passwordHash))
+        return send(ws, { type: "error", error: "Password required or incorrect" });
       const playerId = crypto.randomUUID();
       const clientId = typeof msg.clientId === "string" && /^[a-f0-9-]{16,64}$/i.test(msg.clientId) ? msg.clientId : playerId;
       const name = String(msg.name || "Player").slice(0, 20);
