@@ -58,13 +58,15 @@ function publicRoom(room) {
     id: room.id,
     name: room.name || "DREAM CITY Server",
     passwordProtected: !!room.passwordHash,
+    visibility: room.visibility === "local" ? "local" : "online",
+    saveName: room.saveName || "",
     playerCount: Object.keys(room.players || {}).length,
     settings: room.settings,
     players: Object.values(room.players || {}).map(p => ({ id: p.id, name: p.name, position: p.position || null })),
     updatedAt: room.updatedAt
   };
 }
-function listPublicRooms() {
+function listRooms(visibility = "online") {
   const entries = [];
   for (const file of fs.readdirSync(ROOMS_DIR)) {
     if (!/^[A-Z0-9]{4,8}\.json$/i.test(file)) continue;
@@ -72,6 +74,8 @@ function listPublicRooms() {
     try {
       const room = loadRoom(id);
       if (room.listed === false) continue;
+      const roomVisibility = room.visibility === "local" ? "local" : "online";
+      if (roomVisibility !== visibility) continue;
       entries.push(publicRoom(room));
     } catch (error) {
       console.error("Could not read room", id, error.message);
@@ -103,8 +107,10 @@ const app = http.createServer(async (req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/health")
     return json(res, 200, { ok: true, service: "DREAM CITY SERVER", version: "0.1.0" });
-  if (req.method === "GET" && url.pathname === "/rooms")
-    return json(res, 200, { ok: true, servers: listPublicRooms() });
+  if (req.method === "GET" && url.pathname === "/rooms") {
+    const visibility = url.searchParams.get("visibility") === "local" ? "local" : "online";
+    return json(res, 200, { ok: true, servers: listRooms(visibility) });
+  }
   if (req.method === "POST" && url.pathname === "/rooms") {
     try {
       const body = await readBody(req);
@@ -115,7 +121,9 @@ const app = http.createServer(async (req, res) => {
       const password = typeof body.password === "string" ? body.password : "";
       if (passwordEnabled && (password.length < 4 || password.length > 64))
         return json(res, 400, { ok: false, error: "Password must be 4 to 64 characters" });
-      const room = { id, name: serverName, listed: true, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
+      const visibility = body.visibility === "local" ? "local" : "online";
+      const saveName = typeof body.saveName === "string" ? body.saveName.trim().slice(0, 32) : "";
+      const room = { id, name: serverName, visibility, saveName, listed: true, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
         passwordHash: passwordEnabled ? makePasswordHash(password) : null,
         settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, profiles: {}, world: {} };
       rooms.set(id, room); persist(room);
