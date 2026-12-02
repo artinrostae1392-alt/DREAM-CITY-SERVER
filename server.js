@@ -125,7 +125,7 @@ const app = http.createServer(async (req, res) => {
       const saveName = typeof body.saveName === "string" ? body.saveName.trim().slice(0, 32) : "";
       const room = { id, name: serverName, visibility, saveName, listed: true, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
         passwordHash: passwordEnabled ? makePasswordHash(password) : null,
-        settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, profiles: {}, world: {} };
+        settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, profiles: {}, world: body.world && typeof body.world === "object" ? body.world : {} };
       rooms.set(id, room); persist(room);
       return json(res, 201, { ok: true, roomId: id, hostToken, room: publicRoom(room) });
     } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
@@ -210,6 +210,11 @@ wss.on("connection", (ws) => {
       room.profiles[clientId].name = room.players[session.playerId].name;
       room.profiles[clientId].position = room.players[session.playerId].position;
       room.profiles[clientId].lastSeen = Date.now();
+      if (session.isHost) {
+        room.world ||= {};
+        room.world.playerPosition = room.players[session.playerId].position;
+        room.world.saveName = room.saveName || "";
+      }
       persist(room);
       broadcast(room.id, { type: "player_position", playerId: session.playerId, position: room.players[session.playerId].position }, ws);
     } else if (msg.type === "host_settings" && session.isHost) {
