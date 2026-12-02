@@ -10,10 +10,12 @@ Authoritative room server and mobile management panel for DREAM CITY.
 - Mobile manager: `GET /manager`
 
 ## Public server directory
-- `GET /rooms` returns the public server list for every game client using this same central server URL.
-- Each entry exposes its custom name, room code, current player count and whether a password is enabled. Passwords and host tokens are never returned.
-- `POST /rooms` creates a public room. Example body:
+- `GET /rooms` returns online/public rooms only.
+- `GET /rooms?visibility=local` returns local rooms only. Local rooms are excluded from the online directory.
+- Each entry exposes its custom name, room code, current player count, visibility and whether a password is enabled. Passwords and host tokens are never returned.
+- `POST /rooms` creates an online room by default. Example body:
   `{"name":"My DREAM CITY","npcsEnabled":false,"passwordEnabled":true,"password":"four-or-more"}`
+- The game can create a local room with `visibility:"local"` and an optional `saveName`; these rooms appear only in the local-room list.
 - Keep the returned `hostToken` private.
 - `GET /rooms/:roomId` returns public room information.
 - `POST /rooms/:roomId` with `{"hostToken":"...","name":"New name","passwordEnabled":false}` updates name and disables the password.
