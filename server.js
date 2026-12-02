@@ -215,7 +215,11 @@ wss.on("connection", (ws) => {
         room.world.playerPosition = room.players[session.playerId].position;
         room.world.saveName = room.saveName || "";
       }
-      persist(room);
+      const now = Date.now();
+      if (!session.lastPersistAt || now - session.lastPersistAt >= 1000) {
+        persist(room);
+        session.lastPersistAt = now;
+      }
       broadcast(room.id, { type: "player_position", playerId: session.playerId, position: room.players[session.playerId].position }, ws);
     } else if (msg.type === "host_settings" && session.isHost) {
       if (typeof msg.npcsEnabled === "boolean") room.settings.npcsEnabled = msg.npcsEnabled;
