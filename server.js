@@ -22,7 +22,7 @@ function loadRoom(id) {
   try { room = JSON.parse(fs.readFileSync(roomFile(id), "utf8")); }
   catch {
     room = { id, createdAt: Date.now(), updatedAt: Date.now(), hostToken: null,
-      settings: { npcsEnabled: false }, players: {}, world: {} };
+      settings: { npcsEnabled: false }, players: {}, profiles: {}, world: {} };
   }
   rooms.set(id, room);
   return room;
@@ -73,7 +73,7 @@ const app = http.createServer(async (req, res) => {
       const id = crypto.randomBytes(3).toString("hex").toUpperCase();
       const hostToken = crypto.randomBytes(24).toString("hex");
       const room = { id, createdAt: Date.now(), updatedAt: Date.now(), hostToken,
-        settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, world: {} };
+        settings: { npcsEnabled: body.npcsEnabled === true }, players: {}, profiles: {}, world: {} };
       rooms.set(id, room); persist(room);
       return json(res, 201, { ok: true, roomId: id, hostToken, room: publicRoom(room) });
     } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
@@ -114,10 +114,16 @@ wss.on("connection", (ws) => {
       if (!id || !fs.existsSync(roomFile(id))) return send(ws, { type: "error", error: "Room not found" });
       const room = loadRoom(id);
       const playerId = crypto.randomUUID();
+      const clientId = typeof msg.clientId === "string" && /^[a-f0-9-]{16,64}$/i.test(msg.clientId) ? msg.clientId : playerId;
       const name = String(msg.name || "Player").slice(0, 20);
-      room.players[playerId] = { id: playerId, name, position: { x: 0, y: 1, z: 0 }, joinedAt: Date.now() };
+      room.profiles ||= {};
+      const profile = room.profiles[clientId] || { clientId, createdAt: Date.now(), position: { x: 0, y: 1, z: 0 } };
+      profile.name = name;
+      profile.lastSeen = Date.now();
+      room.profiles[clientId] = profile;
+      room.players[playerId] = { id: playerId, clientId, name, position: profile.position, joinedAt: Date.now() };
       persist(room);
-      session.roomId = id; session.playerId = playerId;
+      session.roomId = id; session.playerId = playerId; session.clientId = clientId;
       session.isHost = typeof msg.hostToken === "string" && msg.hostToken === room.hostToken;
       send(ws, { type: "joined", playerId, isHost: session.isHost, room: publicRoom(room), world: room.world });
       broadcast(id, { type: "player_joined", player: room.players[playerId] }, ws);
@@ -129,6 +135,12 @@ wss.on("connection", (ws) => {
       const p = msg.position || {};
       if (![p.x, p.y, p.z].every(v => Number.isFinite(v) && Math.abs(v) < 100000)) return;
       room.players[session.playerId].position = { x: p.x, y: p.y, z: p.z };
+      const clientId = session.clientId;
+      room.profiles ||= {};
+      room.profiles[clientId] ||= { clientId, createdAt: Date.now() };
+      room.profiles[clientId].name = room.players[session.playerId].name;
+      room.profiles[clientId].position = room.players[session.playerId].position;
+      room.profiles[clientId].lastSeen = Date.now();
       persist(room);
       broadcast(room.id, { type: "player_position", playerId: session.playerId, position: room.players[session.playerId].position }, ws);
     } else if (msg.type === "host_settings" && session.isHost) {
